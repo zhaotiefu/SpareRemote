@@ -150,6 +150,33 @@ class RelayService : Service() {
         }
     }
 
+    private fun showWakeNotification() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel("spare-wake", "点亮屏幕", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null)
+                enableVibration(false)
+            },
+        )
+        val wake = PendingIntent.getActivity(
+            this,
+            3,
+            Intent(this, WakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(this, "spare-wake")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("正在点亮屏幕")
+            .setContentText("远程协助正在唤醒这台备用机")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setFullScreenIntent(wake, true)
+            .setAutoCancel(true)
+            .setTimeoutAfter(5000)
+            .build()
+        manager.notify(8, notification)
+    }
+
     private fun screenOn(): Boolean {
         val power = getSystemService(POWER_SERVICE) as PowerManager
         return power.isInteractive
@@ -159,6 +186,7 @@ class RelayService : Service() {
 
     private fun wakeAndUnlock() {
         keepScreenOn(forceWake = true)
+        showWakeNotification()
         try {
             val service = TapAccessibilityService.instance
             if (service != null) {

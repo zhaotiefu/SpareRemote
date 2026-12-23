@@ -61,6 +61,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         root.addView(restrictedButton)
+
+        val popupButton = Button(this).apply {
+            text = "打开权限，允许后台弹出界面"
+            setOnClickListener { openPopupPermission() }
+        }
+        root.addView(popupButton)
+        root.addView(
+            body("屏幕熄灭后如果点亮无效，请在上面的权限页打开“后台弹出界面”和“锁屏显示”。"),
+        )
         root.addView(
             body(
                 "侧载安装后，无障碍开关会显示关闭，并提示“出于安全考虑，此设置目前不可用”。先点一次这个开关，再打开应用信息：HyperOS 1 在“高级设置”里打开“允许受限制的设置”，然后回到无障碍，打开“备用机远程点击”。",
@@ -98,6 +107,24 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         handler.removeCallbacks(refresh)
         super.onPause()
+    }
+
+    private fun openPopupPermission() {
+        val miui = Intent("miui.intent.action.APP_PERM_EDITOR")
+            .setClassName(
+                "com.miui.securitycenter",
+                "com.miui.permcenter.permissions.PermissionsEditorActivity",
+            )
+            .putExtra("extra_pkgname", packageName)
+        try {
+            startActivity(miui)
+        } catch (_: Exception) {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(
+                    Uri.fromParts("package", packageName, null),
+                ),
+            )
+        }
     }
 
     private fun startAssist() {
