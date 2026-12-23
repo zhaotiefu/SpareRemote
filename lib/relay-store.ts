@@ -61,9 +61,12 @@ const DEVICE_META = `device_id, device_token, code, name, width, height, apps, l
   screen_on, locked, lock_secure`;
 
 const ONLINE_MS = 20_000;
+const CONTROLLER_IDLE_MS = 30 * 60_000;
 const MAX_COMMANDS = 12;
 const MAX_FRAME_BYTES = 450_000;
 const MAX_ACTIVE_DEVICES = 8;
+const REGISTER_WINDOW_MS = 10 * 60_000;
+const MAX_REGISTER_ATTEMPTS = 20;
 
 function now() {
   return Date.now();
@@ -140,35 +143,32 @@ export async function registerDevice(name: string, requestedCode?: string, devic
   const stableKey = normalizeDeviceKey(deviceKey);
   const stableCode = normalizeCode(requestedCode);
 
-  if (stableKey) {
-    const existing = await sql<DeviceRow>("select * from devices where device_key = $1", [stableKey]);
-    if (existing[0]) {
-      const device = mapDevice(existing[0]);
-      await sql("update devices set last_seen = $2, name = $3 where device_id = $1", [
-        device.deviceId,
-        now(),
-        name.slice(0, 40) || device.name,
-      ]);
-      device.lastSeen = now();
-      return device;
-    }
+  if (!stableKey) {
+    throw new Error("设备密钥无效");
+  }
+
+  const existing = await sql<DeviceRow & { device_key: string | null }>(
+    "select * from devices where device_key = $1",
+    [stableKey],
+  );
+  if (existing[0]) {
+    const device = mapDevice(existing[0]);
+    await sql("update devices set last_seen = $2, name = $3 where device_id = $1", [
+      device.deviceId,
+      now(),
+      name.slice(0, 40) || device.name,
+    ]);
+    device.lastSeen = now();
+    return device;
   }
 
   if (stableCode) {
-    const taken = await sql<DeviceRow>("select * from devices where code = $1", [stableCode]);
+    const taken = await sql<DeviceRow & { device_key: string | null }>(
+      "select * from devices where code = $1",
+      [stableCode],
+    );
     if (taken[0]) {
-      const device = mapDevice(taken[0]);
-      if (!stableKey) {
-        throw new Error("这个配对码已被使用");
-      }
-      await sql("update devices set device_key = $2, last_seen = $3, name = $4 where device_id = $1", [
-        device.deviceId,
-        stableKey,
-        now(),
-        name.slice(0, 40) || device.name,
-      ]);
-      device.lastSeen = now();
-      return device;
+      throw new Error("这个配对码已被使用");
     }
   }
 
@@ -218,7 +218,7 @@ export async function registerDevice(name: string, requestedCode?: string, devic
       device.frameAt,
       JSON.stringify(device.commands),
       device.controllerSeen,
-      stableKey || null,
+      stableKey,
     ],
   );
   return device;
@@ -229,12 +229,32 @@ export async function getDeviceByToken(token: string) {
   return rows[0] ? mapDevice(rows[0]) : null;
 }
 
+function controllerFresh(device: DeviceSession) {
+  return Boolean(device.controllerToken) && now() - device.controllerSeen < CONTROLLER_IDLE_MS;
+}
+
+async function touchController(device: DeviceSession) {
+  if (now() - device.controllerSeen < 30_000) return;
+  const seen = now();
+  await sql("update devices set controller_seen = $2 where device_id = $1 and controller_token = $3", [
+    device.deviceId,
+    seen,
+    device.controllerToken,
+  ]);
+  device.controllerSeen = seen;
+}
+
 export async function getDeviceByController(token: string) {
   const rows = await sql<DeviceRow>(`select ${DEVICE_META} from devices where controller_token = $1`, [token]);
-  return rows[0] ? mapDevice(rows[0]) : null;
+  const device = rows[0] ? mapDevice(rows[0]) : null;
+  if (!device || !controllerFresh(device)) return null;
+  await touchController(device);
+  return device;
 }
 
 export async function getFrameByController(token: string) {
+  const device = await getDeviceByController(token);
+  if (!device) return null;
   const rows = await sql<{ frame: Buffer | Uint8Array | null; frame_type: string; frame_at: string | number }>(
     "select frame, frame_type, frame_at from devices where controller_token = $1",
     [token],
@@ -325,30 +345,80 @@ export async function touchLastSeen(deviceToken: string) {
   await sql("update devices set last_seen = $2 where device_token = $1", [deviceToken, now()]);
 }
 
-export async function joinWithCode(code: string, clientKey: string) {
-  await prune();
-  const ts = now();
-  const attempts = await sql<{ count: number; reset_at: string | number }>(
+async function readAttempt(clientKey: string) {
+  const rows = await sql<{ count: number; reset_at: string | number }>(
     "select count, reset_at from join_attempts where client_key = $1",
     [clientKey],
   );
-  const attempt = attempts[0];
-  if (attempt && asNumber(attempt.reset_at) > ts && attempt.count >= 12) {
+  return rows[0] ?? null;
+}
+
+async function bumpAttempt(clientKey: string, windowMs: number) {
+  const ts = now();
+  const attempt = await readAttempt(clientKey);
+  const resetAt = attempt && asNumber(attempt.reset_at) > ts ? asNumber(attempt.reset_at) : ts + windowMs;
+  const count = attempt && asNumber(attempt.reset_at) > ts ? attempt.count + 1 : 1;
+  await sql(
+    `insert into join_attempts (client_key, count, reset_at)
+     values ($1, $2, $3)
+     on conflict (client_key) do update set count = excluded.count, reset_at = excluded.reset_at`,
+    [clientKey, count, resetAt],
+  );
+  return count;
+}
+
+function attemptBlocked(attempt: { count: number; reset_at: string | number } | null, limit: number) {
+  return Boolean(attempt && asNumber(attempt.reset_at) > now() && attempt.count >= limit);
+}
+
+export async function allowRegister(clientKey: string, deviceKey?: string) {
+  await prune();
+  const stableKey = normalizeDeviceKey(deviceKey);
+  if (stableKey) {
+    const existing = await sql<{ device_id: string }>(
+      "select device_id from devices where device_key = $1",
+      [stableKey],
+    );
+    if (existing[0]) {
+      const key = `regkey:${stableKey}`;
+      if (attemptBlocked(await readAttempt(key), 40)) return false;
+      await bumpAttempt(key, REGISTER_WINDOW_MS);
+      return true;
+    }
+  }
+
+  const key = `reg:${clientKey || "anon"}`;
+  if (
+    attemptBlocked(await readAttempt("reg:new"), 40) ||
+    attemptBlocked(await readAttempt(key), MAX_REGISTER_ATTEMPTS)
+  ) {
+    return false;
+  }
+  await bumpAttempt("reg:new", REGISTER_WINDOW_MS);
+  await bumpAttempt(key, REGISTER_WINDOW_MS);
+  return true;
+}
+
+export async function joinWithCode(code: string, clientKey: string) {
+  await prune();
+  const ts = now();
+  const normalized = code.trim().toUpperCase();
+  const clientBucket = `join:${clientKey}`;
+  const codeBucket = `code:${normalized || "invalid"}`;
+  if (
+    attemptBlocked(await readAttempt(clientBucket), 12) ||
+    attemptBlocked(await readAttempt(codeBucket), 8) ||
+    attemptBlocked(await readAttempt("join:failed"), 60)
+  ) {
     return { error: "尝试次数过多，请稍后再试", status: 429 as const };
   }
 
-  const normalized = code.trim().toUpperCase();
   const rows = await sql<DeviceRow>("select * from devices where code = $1", [normalized]);
   const device = rows[0] ? mapDevice(rows[0]) : null;
   if (!device || !isOnline(device)) {
-    const resetAt = attempt && asNumber(attempt.reset_at) > ts ? asNumber(attempt.reset_at) : ts + 10 * 60_000;
-    const count = attempt && asNumber(attempt.reset_at) > ts ? attempt.count + 1 : 1;
-    await sql(
-      `insert into join_attempts (client_key, count, reset_at)
-       values ($1, $2, $3)
-       on conflict (client_key) do update set count = excluded.count, reset_at = excluded.reset_at`,
-      [clientKey, count, resetAt],
-    );
+    await bumpAttempt(clientBucket, 10 * 60_000);
+    await bumpAttempt(codeBucket, 10 * 60_000);
+    await bumpAttempt("join:failed", 10 * 60_000);
     return { error: "配对码无效或手机当前不在线", status: 404 as const };
   }
 
@@ -357,14 +427,17 @@ export async function joinWithCode(code: string, clientKey: string) {
     "update devices set controller_token = $2, controller_seen = $3 where device_id = $1",
     [device.deviceId, controllerToken, ts],
   );
-  await sql("delete from join_attempts where client_key = $1", [clientKey]);
+  await sql("delete from join_attempts where client_key = $1 or client_key = $2", [
+    `join:${clientKey}`,
+    `code:${normalized}`,
+  ]);
   device.controllerToken = controllerToken;
   device.controllerSeen = ts;
   return { device, controllerToken };
 }
 
 export async function enqueueCommand(device: DeviceSession, command: RemoteCommand) {
-  if (!isOnline(device) || !device.controllerToken) return false;
+  if (!isOnline(device) || !controllerFresh(device)) return false;
   const rows = await sql<{ commands: RemoteCommand[] | string }>(
     "select commands from devices where controller_token = $1",
     [device.controllerToken],

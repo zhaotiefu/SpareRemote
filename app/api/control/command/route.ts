@@ -4,7 +4,7 @@ import {
   newCommandId,
   type RemoteCommand,
 } from "@/lib/relay-store";
-import { readBearer, rejectCrossSiteWrite } from "@/lib/same-origin";
+import { readBearer, readJsonBody, rejectCrossSiteWrite } from "@/lib/same-origin";
 
 function clamp01(value: number) {
   if (!Number.isFinite(value)) return null;
@@ -19,7 +19,13 @@ export async function POST(request: Request) {
   const device = token ? await getDeviceByController(token) : null;
   if (!device) return Response.json({ error: "尚未连接手机" }, { status: 401 });
 
-  const body = (await request.json()) as Record<string, unknown>;
+  let body: Record<string, unknown>;
+  try {
+    body = await readJsonBody(request);
+  } catch (error) {
+    const message = error instanceof Error && error.message === "请求过大" ? "请求过大" : "操作内容无效";
+    return Response.json({ error: message }, { status: 400 });
+  }
   const type = body.type;
   let command: RemoteCommand | null = null;
 

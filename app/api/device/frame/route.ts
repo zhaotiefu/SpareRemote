@@ -9,8 +9,8 @@ export async function POST(request: Request) {
   const device = token ? await getDeviceByToken(token) : null;
   if (!device) return Response.json({ error: "设备未登记" }, { status: 401 });
 
-  const frameType = request.headers.get("content-type") || "image/jpeg";
-  if (!frameType.startsWith("image/")) {
+  const frameType = (request.headers.get("content-type") || "image/jpeg").split(";")[0].trim().toLowerCase();
+  if (frameType !== "image/jpeg") {
     return Response.json({ error: "画面格式无效" }, { status: 400 });
   }
 
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   }
 
   const frame = await readFrame(request, 450_000);
-  if (!frame || !(await saveFrame(device, frame, frameType))) {
+  if (!frame || !(await saveFrame(device, frame, "image/jpeg"))) {
     return Response.json({ error: "画面过大或为空" }, { status: 413 });
   }
   return Response.json({ ok: true });

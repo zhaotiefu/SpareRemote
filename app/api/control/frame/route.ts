@@ -12,6 +12,7 @@ export async function GET(request: Request) {
   const since = Number(new URL(request.url).searchParams.get("since") || "0");
   const headers = {
     "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
     "x-frame-at": String(stored.frameAt),
   };
   if (Number.isFinite(since) && since > 0 && stored.frameAt <= since) {
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
   return new Response(new Uint8Array(stored.frame), {
     headers: {
       ...headers,
-      "content-type": stored.frameType,
+      "content-type": "image/jpeg",
     },
   });
 }
