@@ -54,6 +54,8 @@ export async function POST(request: Request) {
     command = { id: newCommandId(), type: "launch", packageName };
   } else if (type === "wake") {
     command = { id: newCommandId(), type: "wake" };
+  } else if (type === "sleep") {
+    command = { id: newCommandId(), type: "sleep" };
   }
 
   if (!command) return Response.json({ error: "不支持的操作" }, { status: 400 });

@@ -11,7 +11,8 @@ export type RemoteCommand =
   | { id: string; type: "swipe"; x1: number; y1: number; x2: number; y2: number; durationMs: number }
   | { id: string; type: "key"; key: "back" | "home" | "recents" }
   | { id: string; type: "launch"; packageName: string }
-  | { id: string; type: "wake" };
+  | { id: string; type: "wake" }
+  | { id: string; type: "sleep" };
 
 export type DeviceSession = {
   deviceId: string;

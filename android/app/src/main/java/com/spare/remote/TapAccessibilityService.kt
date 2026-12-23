@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
+import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 
 class TapAccessibilityService : AccessibilityService() {
@@ -49,6 +50,11 @@ class TapAccessibilityService : AccessibilityService() {
         val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(intent)
+    }
+
+    fun sleepScreen(): Boolean {
+        if (Build.VERSION.SDK_INT < 28) return false
+        return performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
     }
 
     fun wakeScreen() {

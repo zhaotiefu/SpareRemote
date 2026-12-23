@@ -184,6 +184,19 @@ class RelayService : Service() {
 
     private fun keyguard(): KeyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
 
+    private fun sleepScreen() {
+        screenLock?.let { if (it.isHeld) it.release() }
+        screenLock = null
+        val service = TapAccessibilityService.instance
+        if (service == null) {
+            SessionState.statusText = "请先打开本程序的无障碍服务"
+            return
+        }
+        val slept = service.sleepScreen()
+        SessionState.statusText = if (slept) "已熄灭屏幕" else "熄灭屏幕失败"
+        frameDirty = true
+    }
+
     private fun wakeAndUnlock() {
         keepScreenOn(forceWake = true)
         showWakeNotification()
@@ -356,6 +369,10 @@ class RelayService : Service() {
 
     private fun dispatch(command: JSONObject) {
         val type = command.optString("type")
+        if (type == "sleep") {
+            sleepScreen()
+            return
+        }
         if (!screenOn() || keyguard().isKeyguardLocked || type == "wake") {
             wakeAndUnlock()
             if (type == "wake" || keyguard().isKeyguardSecure) return

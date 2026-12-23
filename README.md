@@ -29,9 +29,9 @@ npm run dev -- --hostname 127.0.0.1 --port 43127
 
 `https://spare-remote.apps.grok.bot/spare-remote.apk`
 
-GitHub 上也有同一份安装包：`https://github.com/zhaotiefu/SpareRemote/releases/download/v1.7/spare-remote.apk`
+GitHub 上也有同一份安装包：`https://github.com/zhaotiefu/SpareRemote/releases/download/v1.8/spare-remote.apk`
 
-当前安装包版本是 1.7。若手机上还是旧版，请重新下载安装，并再点一次“开始远程协助”。屏幕熄灭后，在控制页点“点亮屏幕”。若仍不亮，在协助程序里打开权限，允许“后台弹出界面”和“锁屏显示”。
+当前安装包版本是 1.8。若手机上还是旧版，请重新下载安装，并再点一次“开始远程协助”。控制页可以点亮或熄灭屏幕。若点亮无效，在协助程序里打开权限，允许“后台弹出界面”和“锁屏显示”。
 
 在备用机浏览器打开该地址，或打开控制页后点“下载 spare-remote.apk”。
 

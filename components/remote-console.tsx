@@ -257,19 +257,30 @@ export function RemoteConsole() {
               <CardDescription>{hint}</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  void send({ type: "wake" });
-                  setHint(
-                    status?.lockSecure
-                      ? "已发送点亮。这台手机设了锁屏密码，需要先在手机上改成无密码或滑动解锁。"
-                      : "已发送点亮屏幕。",
-                  );
-                }}
-              >
-                点亮屏幕
-              </Button>
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    void send({ type: "wake" });
+                    setHint(
+                      status?.lockSecure
+                        ? "已发送点亮。这台手机设了锁屏密码，需要先在手机上改成无密码或滑动解锁。"
+                        : "已发送点亮屏幕。",
+                    );
+                  }}
+                >
+                  点亮屏幕
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    void send({ type: "sleep" });
+                    setHint("已发送熄灭屏幕。");
+                  }}
+                >
+                  熄灭屏幕
+                </Button>
+              </div>
               <div className="grid grid-cols-3 gap-2">
                 <Button
                   variant="outline"
