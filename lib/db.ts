@@ -6,13 +6,19 @@ const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 const published = (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
 const cache = globalThis as unknown as { dbPool?: pg.Pool; dbLocal?: Promise<PGlite> };
 
+type Query = <T = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<T[]>;
+
+function pool() {
+  cache.dbPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+  return cache.dbPool;
+}
+
 export async function sql<T = Record<string, unknown>>(
   text: string,
   params: unknown[] = [],
 ): Promise<T[]> {
   if (databaseUrl !== "") {
-    cache.dbPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
-    return (await cache.dbPool.query(text, params)).rows as T[];
+    return (await pool().query(text, params)).rows as T[];
   }
   const building =
     process.env.npm_lifecycle_event === "build" || process.env.NEXT_PHASE === "phase-production-build";
@@ -24,6 +30,32 @@ export async function sql<T = Record<string, unknown>>(
     throw error;
   });
   return (await (await cache.dbLocal).query<T>(text, params)).rows;
+}
+
+export async function withTransaction<T>(fn: (query: Query) => Promise<T>): Promise<T> {
+  if (databaseUrl !== "") {
+    const client = await pool().connect();
+    try {
+      await client.query("begin");
+      const result = await fn(async <T>(text: string, params: unknown[] = []) => (await client.query(text, params)).rows as T[]);
+      await client.query("commit");
+      return result;
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  cache.dbLocal ??= startLocal().catch((error: unknown) => {
+    cache.dbLocal = undefined;
+    throw error;
+  });
+  const db = await cache.dbLocal;
+  return db.transaction(async (tx) =>
+    fn(async <T>(text: string, params: unknown[] = []) => (await tx.query<T>(text, params)).rows),
+  );
 }
 
 async function startLocal(): Promise<PGlite> {

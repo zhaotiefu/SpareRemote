@@ -13,8 +13,9 @@ import java.util.concurrent.TimeUnit
 class RelayClient(private val baseUrl: String) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
@@ -72,7 +73,7 @@ class RelayClient(private val baseUrl: String) {
 
     fun pullCommands(token: String): JSONArray {
         val request = Request.Builder()
-            .url(endpoint("/api/device/commands"))
+            .url(endpoint("/api/device/commands?wait=1"))
             .header("Authorization", "Bearer $token")
             .get()
             .build()

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { sql } from "@/lib/db";
+import { sql, withTransaction } from "@/lib/db";
 
 export type InstalledApp = {
   name: string;
@@ -24,6 +24,7 @@ export type DeviceSession = {
   frame: Buffer | null;
   frameType: string;
   frameAt: number;
+  hasFrame: boolean;
   commands: RemoteCommand[];
   controllerToken: string | null;
   controllerSeen: number;
@@ -38,13 +39,17 @@ type DeviceRow = {
   height: number;
   apps: InstalledApp[] | string;
   last_seen: string | number;
-  frame: Buffer | Uint8Array | null;
+  frame?: Buffer | Uint8Array | null;
   frame_type: string;
   frame_at: string | number;
+  has_frame?: boolean;
   commands: RemoteCommand[] | string;
   controller_token: string | null;
   controller_seen: string | number;
 };
+
+const DEVICE_META = `device_id, device_token, code, name, width, height, apps, last_seen,
+  frame_type, frame_at, commands, controller_token, controller_seen, (frame is not null) as has_frame`;
 
 const ONLINE_MS = 20_000;
 const MAX_COMMANDS = 12;
@@ -88,9 +93,10 @@ function mapDevice(row: DeviceRow): DeviceSession {
     height: row.height,
     apps: asJson<InstalledApp[]>(row.apps) ?? [],
     lastSeen: asNumber(row.last_seen),
-    frame: asFrame(row.frame),
+    frame: asFrame(row.frame ?? null),
     frameType: row.frame_type,
     frameAt: asNumber(row.frame_at),
+    hasFrame: row.has_frame ?? Boolean(row.frame),
     commands: asJson<RemoteCommand[]>(row.commands) ?? [],
     controllerToken: row.controller_token,
     controllerSeen: asNumber(row.controller_seen),
@@ -174,6 +180,7 @@ export async function registerDevice(name: string, requestedCode?: string, devic
     frame: null,
     frameType: "image/jpeg",
     frameAt: 0,
+    hasFrame: false,
     commands: [],
     controllerToken: null,
     controllerSeen: 0,
@@ -203,13 +210,27 @@ export async function registerDevice(name: string, requestedCode?: string, devic
 }
 
 export async function getDeviceByToken(token: string) {
-  const rows = await sql<DeviceRow>("select * from devices where device_token = $1", [token]);
+  const rows = await sql<DeviceRow>(`select ${DEVICE_META} from devices where device_token = $1`, [token]);
   return rows[0] ? mapDevice(rows[0]) : null;
 }
 
 export async function getDeviceByController(token: string) {
-  const rows = await sql<DeviceRow>("select * from devices where controller_token = $1", [token]);
+  const rows = await sql<DeviceRow>(`select ${DEVICE_META} from devices where controller_token = $1`, [token]);
   return rows[0] ? mapDevice(rows[0]) : null;
+}
+
+export async function getFrameByController(token: string) {
+  const rows = await sql<{ frame: Buffer | Uint8Array | null; frame_type: string; frame_at: string | number }>(
+    "select frame, frame_type, frame_at from devices where controller_token = $1",
+    [token],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    frame: asFrame(row.frame),
+    frameType: row.frame_type,
+    frameAt: asNumber(row.frame_at),
+  };
 }
 
 export async function touchDevice(
@@ -250,17 +271,30 @@ export async function saveFrame(device: DeviceSession, frame: Buffer, frameType:
   return true;
 }
 
-export async function takeCommands(device: DeviceSession) {
-  const rows = await sql<{ commands: RemoteCommand[] | string }>(
-    "select commands from devices where device_token = $1",
-    [device.deviceToken],
-  );
-  const commands = asJson<RemoteCommand[]>(rows[0]?.commands ?? []) ?? [];
-  await sql(
-    "update devices set commands = '[]'::jsonb, last_seen = $2 where device_token = $1",
-    [device.deviceToken, now()],
-  );
-  return commands;
+export async function takeCommands(device: DeviceSession, touch = true) {
+  return withTransaction(async (query) => {
+    const rows = await query<{ commands: RemoteCommand[] | string }>(
+      "select commands from devices where device_token = $1 for update",
+      [device.deviceToken],
+    );
+    if (!rows[0]) return [];
+    const commands = asJson<RemoteCommand[]>(rows[0].commands) ?? [];
+    if (commands.length === 0) {
+      if (touch) {
+        await query("update devices set last_seen = $2 where device_token = $1", [device.deviceToken, now()]);
+      }
+      return [];
+    }
+    await query(
+      "update devices set commands = '[]'::jsonb, last_seen = $2 where device_token = $1",
+      [device.deviceToken, now()],
+    );
+    return commands;
+  });
+}
+
+export async function touchLastSeen(deviceToken: string) {
+  await sql("update devices set last_seen = $2 where device_token = $1", [deviceToken, now()]);
 }
 
 export async function joinWithCode(code: string, clientKey: string) {
@@ -327,7 +361,7 @@ export function publicStatus(device: DeviceSession) {
     height: device.height,
     apps: device.apps,
     frameAt: device.frameAt,
-    hasFrame: Boolean(device.frame),
+    hasFrame: device.hasFrame,
   };
 }
 

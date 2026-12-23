@@ -35,6 +35,13 @@ class RelayService : Service() {
     private var worker: HandlerThread? = null
     private var workerHandler: Handler? = null
     @Volatile private var looping = false
+    @Volatile private var deviceToken = ""
+    @Volatile private var frameDirty = true
+    private var lastFrameHash = 0
+    private var captureWidth = 480
+    private var captureHeight = 1040
+    private var cachedApps: List<Pair<String, String>> = emptyList()
+    private var appsCachedAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -139,11 +146,13 @@ class RelayService : Service() {
         worker = thread
         workerHandler = Handler(thread.looper)
 
-        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        captureWidth = 480
+        captureHeight = (height * (captureWidth.toFloat() / width)).toInt().coerceAtLeast(1)
+        imageReader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 3)
         virtualDisplay = projection?.createVirtualDisplay(
             "spare-remote",
-            width,
-            height,
+            captureWidth,
+            captureHeight,
             metrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface,
@@ -156,56 +165,94 @@ class RelayService : Service() {
         if (looping) return
         looping = true
         val client = RelayClient(serverUrl)
-        thread(name = "relay-loop") {
-            var token = ""
-            var lastHeartbeat = 0L
-            var lastFrame = 0L
-            var failures = 0
-            while (looping) {
-                try {
-                    if (token.isBlank()) {
-                        val identity = DeviceIdentity.load(this@RelayService)
-                        val registered = client.register("小米 10", identity.code, identity.deviceKey)
-                        token = registered.first
-                        SessionState.deviceToken = token
-                        SessionState.pairCode = registered.second
-                        SessionState.statusText = "等待控制端输入配对码"
-                        lastHeartbeat = 0L
-                    }
-                    val now = System.currentTimeMillis()
-                    if (now - lastHeartbeat > 4000) {
-                        val apps = RelayClient.launcherApps(packageManager)
-                        client.heartbeat(token, SessionState.screenWidth, SessionState.screenHeight, apps)
-                        lastHeartbeat = now
-                        if (SessionState.statusText.startsWith("连接中断")) {
-                            SessionState.statusText = "等待控制端输入配对码"
-                        }
-                    }
-                    if (now - lastFrame > 450) {
-                        captureJpeg()?.let { client.uploadFrame(token, it) }
-                        lastFrame = now
-                    }
-                    val commands = client.pullCommands(token)
-                    for (index in 0 until commands.length()) {
-                        dispatch(commands.getJSONObject(index))
-                    }
-                    failures = 0
-                    Thread.sleep(180)
-                } catch (error: Exception) {
-                    failures += 1
-                    if (failures >= 5) {
-                        token = ""
-                        failures = 0
-                    }
-                    SessionState.statusText = "连接中断，正在重试：${error.message ?: "网络错误"}"
-                    try {
-                        Thread.sleep(1500)
-                    } catch (_: InterruptedException) {
-                        break
-                    }
+        thread(name = "relay-commands") { runCommandLoop(client) }
+        thread(name = "relay-frames") { runFrameLoop(client) }
+        thread(name = "relay-heartbeat") { runHeartbeatLoop(client) }
+    }
+
+    private fun runCommandLoop(client: RelayClient) {
+        var failures = 0
+        while (looping) {
+            try {
+                val token = ensureToken(client)
+                val commands = client.pullCommands(token)
+                for (index in 0 until commands.length()) {
+                    dispatch(commands.getJSONObject(index))
+                    frameDirty = true
                 }
+                failures = 0
+            } catch (error: Exception) {
+                failures = noteFailure(failures, error)
             }
         }
+    }
+
+    private fun runFrameLoop(client: RelayClient) {
+        var failures = 0
+        while (looping) {
+            try {
+                val token = deviceToken
+                if (token.isBlank()) {
+                    Thread.sleep(80)
+                    continue
+                }
+                val jpeg = captureJpeg()
+                if (jpeg == null) {
+                    Thread.sleep(40)
+                    continue
+                }
+                client.uploadFrame(token, jpeg)
+                failures = 0
+            } catch (error: Exception) {
+                failures = noteFailure(failures, error)
+            }
+        }
+    }
+
+    private fun runHeartbeatLoop(client: RelayClient) {
+        while (looping) {
+            try {
+                val token = deviceToken
+                if (token.isNotBlank()) {
+                    val now = System.currentTimeMillis()
+                    if (cachedApps.isEmpty() || now - appsCachedAt > 30_000) {
+                        cachedApps = RelayClient.launcherApps(packageManager)
+                        appsCachedAt = now
+                    }
+                    client.heartbeat(token, SessionState.screenWidth, SessionState.screenHeight, cachedApps)
+                    if (SessionState.statusText.startsWith("连接中断")) {
+                        SessionState.statusText = "等待控制端输入配对码"
+                    }
+                }
+                Thread.sleep(4000)
+            } catch (error: Exception) {
+                noteFailure(1, error)
+            }
+        }
+    }
+
+    @Synchronized
+    private fun ensureToken(client: RelayClient): String {
+        if (deviceToken.isNotBlank()) return deviceToken
+        val identity = DeviceIdentity.load(this)
+        val registered = client.register("小米 10", identity.code, identity.deviceKey)
+        deviceToken = registered.first
+        SessionState.deviceToken = deviceToken
+        SessionState.pairCode = registered.second
+        SessionState.statusText = "等待控制端输入配对码"
+        return deviceToken
+    }
+
+    private fun noteFailure(failures: Int, error: Exception): Int {
+        val next = failures + 1
+        if (next >= 5) deviceToken = ""
+        SessionState.statusText = "连接中断，正在重试：${error.message ?: "网络错误"}"
+        try {
+            Thread.sleep(800)
+        } catch (_: InterruptedException) {
+            looping = false
+        }
+        return if (next >= 5) 0 else next
     }
 
     private fun dispatch(command: JSONObject) {
@@ -249,14 +296,15 @@ class RelayService : Service() {
             bitmap.copyPixelsFromBuffer(buffer)
             val cropped = Bitmap.createBitmap(bitmap, 0, 0, current.width, current.height)
             if (cropped !== bitmap) bitmap.recycle()
-            val scaledWidth = 540
-            val scaledHeight = (cropped.height * (scaledWidth.toFloat() / cropped.width)).toInt().coerceAtLeast(1)
-            val scaled = Bitmap.createScaledBitmap(cropped, scaledWidth, scaledHeight, true)
-            if (scaled !== cropped) cropped.recycle()
             val output = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 48, output)
-            scaled.recycle()
-            return output.toByteArray()
+            cropped.compress(Bitmap.CompressFormat.JPEG, 42, output)
+            cropped.recycle()
+            val jpeg = output.toByteArray()
+            val hash = jpeg.contentHashCode()
+            if (!frameDirty && hash == lastFrameHash) return null
+            lastFrameHash = hash
+            frameDirty = false
+            return jpeg
         }
     }
 

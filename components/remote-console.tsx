@@ -84,28 +84,39 @@ export function RemoteConsole() {
       }
     }
 
-    async function refreshFrame() {
-      const response = await api("/api/control/frame", token);
-      if (!response.ok) return;
-      const blob = await response.blob();
-      const nextUrl = URL.createObjectURL(blob);
-      if (cancelled) {
-        URL.revokeObjectURL(nextUrl);
-        return;
+    async function followFrames() {
+      let since = 0;
+      while (!cancelled) {
+        const response = await api(`/api/control/frame?since=${since}`, token);
+        if (cancelled) return;
+        if (response.status === 204 || response.status === 404) {
+          await new Promise((resolve) => window.setTimeout(resolve, 80));
+          continue;
+        }
+        if (!response.ok) {
+          await new Promise((resolve) => window.setTimeout(resolve, 240));
+          continue;
+        }
+        const frameAt = Number(response.headers.get("x-frame-at") || since);
+        const blob = await response.blob();
+        const nextUrl = URL.createObjectURL(blob);
+        if (cancelled) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        if (frameObjectUrl) URL.revokeObjectURL(frameObjectUrl);
+        frameObjectUrl = nextUrl;
+        setFrameUrl(nextUrl);
+        if (Number.isFinite(frameAt) && frameAt > 0) since = frameAt;
       }
-      if (frameObjectUrl) URL.revokeObjectURL(frameObjectUrl);
-      frameObjectUrl = nextUrl;
-      setFrameUrl(nextUrl);
     }
 
     void refreshStatus();
-    void refreshFrame();
+    void followFrames();
     const statusTimer = window.setInterval(() => void refreshStatus(), 1500);
-    const frameTimer = window.setInterval(() => void refreshFrame(), 450);
     return () => {
       cancelled = true;
       window.clearInterval(statusTimer);
-      window.clearInterval(frameTimer);
       if (frameObjectUrl) URL.revokeObjectURL(frameObjectUrl);
     };
   }, [token]);

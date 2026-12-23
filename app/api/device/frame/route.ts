@@ -14,9 +14,32 @@ export async function POST(request: Request) {
     return Response.json({ error: "画面格式无效" }, { status: 400 });
   }
 
-  const buffer = Buffer.from(await request.arrayBuffer());
-  if (!(await saveFrame(device, buffer, frameType))) {
+  const declared = Number(request.headers.get("content-length") || "");
+  if (Number.isFinite(declared) && declared > 450_000) {
+    return Response.json({ error: "画面过大或为空" }, { status: 413 });
+  }
+
+  const frame = await readFrame(request, 450_000);
+  if (!frame || !(await saveFrame(device, frame, frameType))) {
     return Response.json({ error: "画面过大或为空" }, { status: 413 });
   }
   return Response.json({ ok: true });
+}
+
+async function readFrame(request: Request, limit: number) {
+  if (!request.body) return null;
+  const reader = request.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks, size);
 }

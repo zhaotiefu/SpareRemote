@@ -1,17 +1,27 @@
 import { connection } from "next/server";
-import { getDeviceByController } from "@/lib/relay-store";
+import { getFrameByController } from "@/lib/relay-store";
 import { readBearer } from "@/lib/same-origin";
 
 export async function GET(request: Request) {
   await connection();
   const token = readBearer(request);
-  const device = token ? await getDeviceByController(token) : null;
-  if (!device) return new Response("尚未连接手机", { status: 401 });
-  if (!device.frame) return new Response("暂无画面", { status: 404 });
-  return new Response(new Uint8Array(device.frame), {
+  const stored = token ? await getFrameByController(token) : null;
+  if (!stored) return new Response("尚未连接手机", { status: 401 });
+  if (!stored.frame) return new Response("暂无画面", { status: 404 });
+
+  const since = Number(new URL(request.url).searchParams.get("since") || "0");
+  const headers = {
+    "cache-control": "no-store",
+    "x-frame-at": String(stored.frameAt),
+  };
+  if (Number.isFinite(since) && since > 0 && stored.frameAt <= since) {
+    return new Response(null, { status: 204, headers });
+  }
+
+  return new Response(new Uint8Array(stored.frame), {
     headers: {
-      "content-type": device.frameType,
-      "cache-control": "no-store",
+      ...headers,
+      "content-type": stored.frameType,
     },
   });
 }
