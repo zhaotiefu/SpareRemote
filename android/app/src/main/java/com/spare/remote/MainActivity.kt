@@ -5,16 +5,13 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.net.Uri
 import android.provider.Settings
-import android.text.InputType
-import android.view.ViewGroup
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -23,7 +20,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
-    private lateinit var serverInput: EditText
     private lateinit var statusView: TextView
     private lateinit var codeView: TextView
     private val handler = Handler(Looper.getMainLooper())
@@ -36,22 +32,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val prefs = getSharedPreferences("spare", MODE_PRIVATE)
+        DeviceIdentity.load(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 64, 48, 48)
         }
 
         root.addView(title("备用机协助"))
-        root.addView(body("手机不用插电脑。填入控制页地址，开始远程后，把配对码填到那个网页上，就可以从其他网络点击和打开应用。"))
-
-        root.addView(label("控制页地址"))
-        serverInput = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            hint = "https://你的控制页地址"
-            setText(prefs.getString("server", ""))
-        }
-        root.addView(serverInput)
+        root.addView(body("控制页已经固定。开始远程后，把下面的配对码填到控制页即可。配对码会一直保持不变。"))
+        root.addView(body("控制页：${DeviceIdentity.SERVER_URL}"))
 
         val accessButton = Button(this).apply {
             text = "打开本程序的无障碍服务"
@@ -112,12 +101,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startAssist() {
-        val server = serverInput.text.toString().trim()
-        if (!server.startsWith("http://") && !server.startsWith("https://")) {
-            statusView.text = "请填写以 http:// 或 https:// 开头的控制页地址"
-            return
-        }
-        getSharedPreferences("spare", MODE_PRIVATE).edit().putString("server", server).apply()
         if (TapAccessibilityService.instance == null) {
             statusView.text = "请先打开本程序自己的无障碍服务，然后再开始。"
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -140,12 +123,12 @@ class MainActivity : AppCompatActivity() {
             statusView.text = "需要同意屏幕共享，控制端才能看到画面并点击。"
             return
         }
-        val server = serverInput.text.toString().trim()
-        RelayService.start(this, resultCode, data, server)
+        RelayService.start(this, resultCode, data, DeviceIdentity.SERVER_URL)
     }
 
     private fun renderState() {
-        codeView.text = if (SessionState.pairCode.isBlank()) "配对码：—" else "配对码：${SessionState.pairCode}"
+        val code = SessionState.pairCode.ifBlank { DeviceIdentity.load(this).code }
+        codeView.text = "配对码：$code"
         val access = if (TapAccessibilityService.instance == null) "无障碍未开启" else "无障碍已开启"
         statusView.text = "${SessionState.statusText} · $access"
     }
@@ -160,15 +143,5 @@ class MainActivity : AppCompatActivity() {
         this.text = text
         textSize = 15f
         setPadding(0, 8, 0, 8)
-    }
-
-    private fun label(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 14f
-        setPadding(0, 20, 0, 8)
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        )
     }
 }

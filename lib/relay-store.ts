@@ -107,8 +107,53 @@ export function isOnline(device: DeviceSession) {
   return now() - device.lastSeen < ONLINE_MS;
 }
 
-export async function registerDevice(name: string) {
+function normalizeCode(code: string | undefined) {
+  const normalized = code?.trim().toUpperCase() ?? "";
+  return /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(normalized) ? normalized : "";
+}
+
+function normalizeDeviceKey(deviceKey: string | undefined) {
+  const normalized = deviceKey?.trim() ?? "";
+  return /^[A-Za-z0-9_-]{16,80}$/.test(normalized) ? normalized : "";
+}
+
+export async function registerDevice(name: string, requestedCode?: string, deviceKey?: string) {
   await prune();
+  const stableKey = normalizeDeviceKey(deviceKey);
+  const stableCode = normalizeCode(requestedCode);
+
+  if (stableKey) {
+    const existing = await sql<DeviceRow>("select * from devices where device_key = $1", [stableKey]);
+    if (existing[0]) {
+      const device = mapDevice(existing[0]);
+      await sql("update devices set last_seen = $2, name = $3 where device_id = $1", [
+        device.deviceId,
+        now(),
+        name.slice(0, 40) || device.name,
+      ]);
+      device.lastSeen = now();
+      return device;
+    }
+  }
+
+  if (stableCode) {
+    const taken = await sql<DeviceRow>("select * from devices where code = $1", [stableCode]);
+    if (taken[0]) {
+      const device = mapDevice(taken[0]);
+      if (!stableKey) {
+        throw new Error("这个配对码已被使用");
+      }
+      await sql("update devices set device_key = $2, last_seen = $3, name = $4 where device_id = $1", [
+        device.deviceId,
+        stableKey,
+        now(),
+        name.slice(0, 40) || device.name,
+      ]);
+      device.lastSeen = now();
+      return device;
+    }
+  }
+
   const active = await sql<{ count: string }>(
     "select count(*)::text as count from devices where last_seen > $1",
     [now() - ONLINE_MS],
@@ -120,7 +165,7 @@ export async function registerDevice(name: string) {
   const device: DeviceSession = {
     deviceId: randomToken(12),
     deviceToken: randomToken(),
-    code: randomCode(),
+    code: stableCode || randomCode(),
     name: name.slice(0, 40) || "备用机",
     width: 1080,
     height: 2340,
@@ -136,8 +181,8 @@ export async function registerDevice(name: string) {
 
   await sql(
     `insert into devices (
-      device_id, device_token, code, name, width, height, apps, last_seen, frame_type, frame_at, commands, controller_seen
-    ) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11::jsonb, $12)`,
+      device_id, device_token, code, name, width, height, apps, last_seen, frame_type, frame_at, commands, controller_seen, device_key
+    ) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11::jsonb, $12, $13)`,
     [
       device.deviceId,
       device.deviceToken,
@@ -151,6 +196,7 @@ export async function registerDevice(name: string) {
       device.frameAt,
       JSON.stringify(device.commands),
       device.controllerSeen,
+      stableKey || null,
     ],
   );
   return device;

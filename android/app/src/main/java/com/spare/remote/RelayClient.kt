@@ -20,8 +20,13 @@ class RelayClient(private val baseUrl: String) {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val jpegType = "image/jpeg".toMediaType()
 
-    fun register(name: String): Pair<String, String> {
-        val body = JSONObject().put("name", name).toString().toRequestBody(jsonType)
+    fun register(name: String, code: String, deviceKey: String): Pair<String, String> {
+        val body = JSONObject()
+            .put("name", name)
+            .put("code", code)
+            .put("deviceKey", deviceKey)
+            .toString()
+            .toRequestBody(jsonType)
         val request = Request.Builder()
             .url(endpoint("/api/device/register"))
             .post(body)

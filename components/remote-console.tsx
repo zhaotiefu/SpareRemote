@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,7 +27,13 @@ async function api(path: string, token: string | null, init?: RequestInit) {
 }
 
 export function RemoteConsole() {
-  const [code, setCode] = useState("");
+  const savedCode = useSyncExternalStore(
+    () => () => {},
+    () => window.localStorage.getItem("spare-remote-code") ?? "",
+    () => "",
+  );
+  const [draftCode, setDraftCode] = useState<string | null>(null);
+  const code = draftCode ?? savedCode;
   const [token, setToken] = useState<string | null>(null);
   const [status, setStatus] = useState<DeviceStatus | null>(null);
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
@@ -117,6 +123,8 @@ export function RemoteConsole() {
         setError(body.error || "连接失败");
         return;
       }
+      window.localStorage.setItem("spare-remote-code", code.trim().toUpperCase());
+      setDraftCode(code.trim().toUpperCase());
       setToken(body.controllerToken);
       setStatus(body.status);
       setHint("已连接。点击画面上的图标即可打开应用。");
@@ -177,7 +185,7 @@ export function RemoteConsole() {
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="例如 7K2M9QPD"
-                onChange={(event) => setCode(event.target.value.toUpperCase())}
+                onChange={(event) => setDraftCode(event.target.value.toUpperCase())}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") void join();
                 }}

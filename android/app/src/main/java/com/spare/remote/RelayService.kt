@@ -46,7 +46,7 @@ class RelayService : Service() {
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         val data = intent?.projectionData()
-        val serverUrl = intent?.getStringExtra(EXTRA_SERVER).orEmpty()
+        val serverUrl = DeviceIdentity.SERVER_URL
         if (resultCode == 0 || data == null || serverUrl.isBlank()) {
             stopSelf()
             return START_NOT_STICKY
@@ -164,7 +164,8 @@ class RelayService : Service() {
             while (looping) {
                 try {
                     if (token.isBlank()) {
-                        val registered = client.register("小米 10")
+                        val identity = DeviceIdentity.load(this@RelayService)
+                        val registered = client.register("小米 10", identity.code, identity.deviceKey)
                         token = registered.first
                         SessionState.deviceToken = token
                         SessionState.pairCode = registered.second
