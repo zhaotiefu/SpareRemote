@@ -29,9 +29,9 @@ npm run dev -- --hostname 127.0.0.1 --port 43127
 
 `https://spare-remote.apps.grok.bot/spare-remote.apk`
 
-GitHub 上也有同一份安装包：`https://github.com/zhaotiefu/SpareRemote/releases/download/v1.4/spare-remote.apk`
+GitHub 上也有同一份安装包：`https://github.com/zhaotiefu/SpareRemote/releases/download/v1.5/spare-remote.apk`
 
-当前安装包版本是 1.4。若手机上还是旧版，请重新下载安装，并再点一次“开始远程协助”。新版把取指令和传画面分开，操作会更快。
+当前安装包版本是 1.5。若手机上还是旧版，请重新下载安装，并再点一次“开始远程协助”。远程协助进行时会尽量保持屏幕亮着。锁屏后可在控制页点“点亮屏幕”；若锁屏是滑动，会再向上滑一次。
 
 在备用机浏览器打开该地址，或打开控制页后点“下载 spare-remote.apk”。
 
@@ -59,5 +59,5 @@ cd android
 ## 使用时的限制
 
 - 银行类或系统防截屏界面可能是黑屏。
-- 锁屏后，部分点击会失效，需要手机保持可操作状态。
+- 若锁屏设了密码、图案或指纹，远程无法替你输入密码。备用机若要锁屏后继续操作，请把锁屏改成“无”或“滑动”。
 - HyperOS 可能在后台收回投屏或网络，这时在手机上重新点一次“开始远程协助”。

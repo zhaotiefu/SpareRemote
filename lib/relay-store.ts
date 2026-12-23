@@ -10,7 +10,8 @@ export type RemoteCommand =
   | { id: string; type: "tap"; x: number; y: number }
   | { id: string; type: "swipe"; x1: number; y1: number; x2: number; y2: number; durationMs: number }
   | { id: string; type: "key"; key: "back" | "home" | "recents" }
-  | { id: string; type: "launch"; packageName: string };
+  | { id: string; type: "launch"; packageName: string }
+  | { id: string; type: "wake" };
 
 export type DeviceSession = {
   deviceId: string;
@@ -28,6 +29,9 @@ export type DeviceSession = {
   commands: RemoteCommand[];
   controllerToken: string | null;
   controllerSeen: number;
+  screenOn: boolean;
+  locked: boolean;
+  lockSecure: boolean;
 };
 
 type DeviceRow = {
@@ -46,10 +50,14 @@ type DeviceRow = {
   commands: RemoteCommand[] | string;
   controller_token: string | null;
   controller_seen: string | number;
+  screen_on?: boolean;
+  locked?: boolean;
+  lock_secure?: boolean;
 };
 
 const DEVICE_META = `device_id, device_token, code, name, width, height, apps, last_seen,
-  frame_type, frame_at, commands, controller_token, controller_seen, (frame is not null) as has_frame`;
+  frame_type, frame_at, commands, controller_token, controller_seen, (frame is not null) as has_frame,
+  screen_on, locked, lock_secure`;
 
 const ONLINE_MS = 20_000;
 const MAX_COMMANDS = 12;
@@ -100,6 +108,9 @@ function mapDevice(row: DeviceRow): DeviceSession {
     commands: asJson<RemoteCommand[]>(row.commands) ?? [],
     controllerToken: row.controller_token,
     controllerSeen: asNumber(row.controller_seen),
+    screenOn: row.screen_on ?? true,
+    locked: row.locked ?? false,
+    lockSecure: row.lock_secure ?? false,
   };
 }
 
@@ -184,6 +195,9 @@ export async function registerDevice(name: string, requestedCode?: string, devic
     commands: [],
     controllerToken: null,
     controllerSeen: 0,
+    screenOn: true,
+    locked: false,
+    lockSecure: false,
   };
 
   await sql(
@@ -235,7 +249,15 @@ export async function getFrameByController(token: string) {
 
 export async function touchDevice(
   device: DeviceSession,
-  update: { width?: number; height?: number; apps?: InstalledApp[]; name?: string },
+  update: {
+    width?: number;
+    height?: number;
+    apps?: InstalledApp[];
+    name?: string;
+    screenOn?: boolean;
+    locked?: boolean;
+    lockSecure?: boolean;
+  },
 ) {
   const width = update.width && update.width > 0 ? Math.round(update.width) : device.width;
   const height = update.height && update.height > 0 ? Math.round(update.height) : device.height;
@@ -250,11 +272,16 @@ export async function touchDevice(
         }))
     : device.apps;
 
+  const screenOn = update.screenOn ?? device.screenOn;
+  const locked = update.locked ?? device.locked;
+  const lockSecure = update.lockSecure ?? device.lockSecure;
+
   await sql(
     `update devices
-     set last_seen = $2, width = $3, height = $4, name = $5, apps = $6::jsonb
+     set last_seen = $2, width = $3, height = $4, name = $5, apps = $6::jsonb,
+         screen_on = $7, locked = $8, lock_secure = $9
      where device_token = $1`,
-    [device.deviceToken, now(), width, height, name, JSON.stringify(apps)],
+    [device.deviceToken, now(), width, height, name, JSON.stringify(apps), screenOn, locked, lockSecure],
   );
 }
 
@@ -362,6 +389,9 @@ export function publicStatus(device: DeviceSession) {
     apps: device.apps,
     frameAt: device.frameAt,
     hasFrame: device.hasFrame,
+    screenOn: device.screenOn,
+    locked: device.locked,
+    lockSecure: device.lockSecure,
   };
 }
 

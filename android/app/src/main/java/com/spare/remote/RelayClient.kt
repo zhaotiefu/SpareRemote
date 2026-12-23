@@ -40,7 +40,15 @@ class RelayClient(private val baseUrl: String) {
         }
     }
 
-    fun heartbeat(token: String, width: Int, height: Int, apps: List<Pair<String, String>>) {
+    fun heartbeat(
+        token: String,
+        width: Int,
+        height: Int,
+        apps: List<Pair<String, String>>,
+        screenOn: Boolean,
+        locked: Boolean,
+        lockSecure: Boolean,
+    ) {
         val array = JSONArray()
         apps.forEach { (name, packageName) ->
             array.put(JSONObject().put("name", name).put("packageName", packageName))
@@ -50,6 +58,9 @@ class RelayClient(private val baseUrl: String) {
             .put("width", width)
             .put("height", height)
             .put("apps", array)
+            .put("screenOn", screenOn)
+            .put("locked", locked)
+            .put("lockSecure", lockSecure)
         val request = Request.Builder()
             .url(endpoint("/api/device/heartbeat"))
             .header("Authorization", "Bearer $token")

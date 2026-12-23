@@ -52,6 +52,8 @@ export async function POST(request: Request) {
       return Response.json({ error: "应用包名无效" }, { status: 400 });
     }
     command = { id: newCommandId(), type: "launch", packageName };
+  } else if (type === "wake") {
+    command = { id: newCommandId(), type: "wake" };
   }
 
   if (!command) return Response.json({ error: "不支持的操作" }, { status: 400 });

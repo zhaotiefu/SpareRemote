@@ -17,6 +17,9 @@ type DeviceStatus = {
   apps: InstalledApp[];
   frameAt: number;
   hasFrame: boolean;
+  screenOn?: boolean;
+  locked?: boolean;
+  lockSecure?: boolean;
 };
 
 async function api(path: string, token: string | null, init?: RequestInit) {
@@ -89,8 +92,12 @@ export function RemoteConsole() {
       while (!cancelled) {
         const response = await api(`/api/control/frame?since=${since}`, token);
         if (cancelled) return;
-        if (response.status === 204 || response.status === 404) {
+        if (response.status === 204) {
           await new Promise((resolve) => window.setTimeout(resolve, 80));
+          continue;
+        }
+        if (response.status === 404) {
+          await new Promise((resolve) => window.setTimeout(resolve, 400));
           continue;
         }
         if (!response.ok) {
@@ -238,13 +245,31 @@ export function RemoteConsole() {
             <CardHeader>
               <div className="flex items-center justify-between gap-3">
                 <CardTitle>{status?.name || "备用机"}</CardTitle>
-                <Badge variant={status?.online ? "default" : "secondary"}>
-                  {status?.online ? "在线" : "离线"}
-                </Badge>
+                <div className="flex items-center gap-2">
+                  {status?.locked || status?.screenOn === false ? (
+                    <Badge variant="secondary">{status.locked ? "已锁屏" : "屏幕已关"}</Badge>
+                  ) : null}
+                  <Badge variant={status?.online ? "default" : "secondary"}>
+                    {status?.online ? "在线" : "离线"}
+                  </Badge>
+                </div>
               </div>
               <CardDescription>{hint}</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  void send({ type: "wake" });
+                  setHint(
+                    status?.lockSecure
+                      ? "已发送点亮。这台手机设了锁屏密码，需要先在手机上改成无密码或滑动解锁。"
+                      : "已发送点亮屏幕。若仍停在锁屏，请确认手机锁屏方式是滑动。",
+                  );
+                }}
+              >
+                点亮屏幕
+              </Button>
               <div className="grid grid-cols-3 gap-2">
                 <Button
                   variant="outline"

@@ -1,5 +1,6 @@
 package com.spare.remote
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -32,6 +33,7 @@ class RelayService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var screenLock: PowerManager.WakeLock? = null
     private var worker: HandlerThread? = null
     private var workerHandler: Handler? = null
     @Volatile private var looping = false
@@ -86,6 +88,7 @@ class RelayService : Service() {
         imageReader?.close()
         projection?.stop()
         wakeLock?.let { if (it.isHeld) it.release() }
+        screenLock?.let { if (it.isHeld) it.release() }
         worker?.quitSafely()
         super.onDestroy()
     }
@@ -130,6 +133,51 @@ class RelayService : Service() {
             setReferenceCounted(false)
             acquire(6 * 60 * 60 * 1000L)
         }
+        keepScreenOn()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun keepScreenOn() {
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        if (screenLock?.isHeld == true) return
+        screenLock = power.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+            "spare:screen",
+        ).apply {
+            setReferenceCounted(false)
+            acquire(6 * 60 * 60 * 1000L)
+        }
+    }
+
+    private fun screenOn(): Boolean {
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        return power.isInteractive
+    }
+
+    private fun keyguard(): KeyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+
+    private fun wakeAndUnlock() {
+        keepScreenOn()
+        val guard = keyguard()
+        if (!guard.isKeyguardLocked) {
+            SessionState.statusText = "屏幕已点亮"
+            frameDirty = true
+            return
+        }
+        if (guard.isKeyguardSecure) {
+            SessionState.statusText = "手机设了锁屏密码，请先改成无密码或滑动解锁"
+            return
+        }
+        val service = TapAccessibilityService.instance
+        if (service == null) {
+            SessionState.statusText = "请先打开本程序的无障碍服务"
+            return
+        }
+        val width = SessionState.screenWidth.toFloat()
+        val height = SessionState.screenHeight.toFloat()
+        service.swipe(width / 2f, height * 0.86f, width / 2f, height * 0.28f, 280)
+        SessionState.statusText = "已尝试滑动解锁"
+        frameDirty = true
     }
 
     private fun startCapture() {
@@ -219,7 +267,16 @@ class RelayService : Service() {
                         cachedApps = RelayClient.launcherApps(packageManager)
                         appsCachedAt = now
                     }
-                    client.heartbeat(token, SessionState.screenWidth, SessionState.screenHeight, cachedApps)
+                    val guard = keyguard()
+                    client.heartbeat(
+                        token,
+                        SessionState.screenWidth,
+                        SessionState.screenHeight,
+                        cachedApps,
+                        screenOn(),
+                        guard.isKeyguardLocked,
+                        guard.isKeyguardSecure,
+                    )
                     if (SessionState.statusText.startsWith("连接中断")) {
                         SessionState.statusText = "等待控制端输入配对码"
                     }
@@ -256,6 +313,16 @@ class RelayService : Service() {
     }
 
     private fun dispatch(command: JSONObject) {
+        val type = command.optString("type")
+        if (!screenOn() || keyguard().isKeyguardLocked || type == "wake") {
+            wakeAndUnlock()
+            if (type == "wake" || keyguard().isKeyguardSecure) return
+            try {
+                Thread.sleep(500)
+            } catch (_: InterruptedException) {
+                return
+            }
+        }
         val service = TapAccessibilityService.instance
         if (service == null) {
             SessionState.statusText = "请先打开本程序的无障碍服务"

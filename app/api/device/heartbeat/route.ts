@@ -14,7 +14,15 @@ export async function POST(request: Request) {
     height?: number;
     name?: string;
     apps?: InstalledApp[];
+    screenOn?: boolean;
+    locked?: boolean;
+    lockSecure?: boolean;
   };
-  await touchDevice(device, body);
+  await touchDevice(device, {
+    ...body,
+    screenOn: typeof body.screenOn === "boolean" ? body.screenOn : undefined,
+    locked: typeof body.locked === "boolean" ? body.locked : undefined,
+    lockSecure: typeof body.lockSecure === "boolean" ? body.lockSecure : undefined,
+  });
   return Response.json({ ok: true, code: device.code });
 }
