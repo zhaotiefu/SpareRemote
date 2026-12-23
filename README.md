@@ -25,6 +25,12 @@ npm run dev -- --hostname 127.0.0.1 --port 43127
 
 ## 安装手机端
 
+已发布的控制页提供安装包下载：
+
+`https://spare-remote.apps.grok.bot/spare-remote.apk`
+
+在备用机浏览器打开该地址，或打开控制页后点“下载 spare-remote.apk”。
+
 构建调试包：
 
 ```bash
@@ -33,7 +39,7 @@ cd android
 ./gradlew assembleDebug
 ```
 
-生成的安装包在 `android/app/build/outputs/apk/debug/app-debug.apk`。若仓库里有 `dist/spare-remote.apk`，也可以直接安装这一份。
+生成的安装包在 `android/app/build/outputs/apk/debug/app-debug.apk`。仓库里的 `dist/spare-remote.apk` 与控制页提供的下载文件是同一份。
 
 在小米 10（HyperOS）上：
 

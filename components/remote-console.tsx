@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -41,6 +41,11 @@ export function RemoteConsole() {
   const [joining, setJoining] = useState(false);
   const [query, setQuery] = useState("");
   const [hint, setHint] = useState("连接后，直接点画面即可操作手机。");
+  const downloadUrl = useSyncExternalStore(
+    () => () => {},
+    () => `${window.location.origin}/spare-remote.apk`,
+    () => "/spare-remote.apk",
+  );
   const imageRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
@@ -168,6 +173,25 @@ export function RemoteConsole() {
           手机不用插电脑。在备用机上打开协助程序并开始远程后，把屏幕上的配对码填到这里，就可以看画面、点按和打开应用。
         </p>
       </header>
+
+      <Card className="max-w-lg">
+        <CardHeader>
+          <CardTitle>下载手机安装包</CardTitle>
+          <CardDescription>
+            把这个地址发到备用机的浏览器里打开，即可下载 spare-remote.apk。装好后再回到本页输入配对码。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <a
+            href="/spare-remote.apk"
+            download="spare-remote.apk"
+            className={buttonVariants({ className: "w-fit" })}
+          >
+            下载 spare-remote.apk
+          </a>
+          <p className="break-all text-sm text-muted-foreground">{downloadUrl}</p>
+        </CardContent>
+      </Card>
 
       {!token ? (
         <Card className="max-w-lg">
