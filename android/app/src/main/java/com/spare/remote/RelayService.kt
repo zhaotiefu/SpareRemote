@@ -137,9 +137,10 @@ class RelayService : Service() {
     }
 
     @Suppress("DEPRECATION")
-    private fun keepScreenOn() {
+    private fun keepScreenOn(forceWake: Boolean = false) {
         val power = getSystemService(POWER_SERVICE) as PowerManager
-        if (screenLock?.isHeld == true) return
+        if (!forceWake && screenLock?.isHeld == true) return
+        if (screenLock?.isHeld == true) screenLock?.release()
         screenLock = power.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
             "spare:screen",
@@ -157,10 +158,23 @@ class RelayService : Service() {
     private fun keyguard(): KeyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
 
     private fun wakeAndUnlock() {
-        keepScreenOn()
+        keepScreenOn(forceWake = true)
+        try {
+            val service = TapAccessibilityService.instance
+            if (service != null) {
+                service.wakeScreen()
+            } else {
+                startActivity(
+                    Intent(this, WakeActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                )
+            }
+        } catch (error: Exception) {
+            SessionState.statusText = "点亮屏幕失败：${error.message ?: "系统拦截"}"
+        }
         val guard = keyguard()
         if (!guard.isKeyguardLocked) {
-            SessionState.statusText = "屏幕已点亮"
+            SessionState.statusText = if (screenOn()) "屏幕已点亮" else "已发送点亮，等待屏幕亮起"
             frameDirty = true
             return
         }

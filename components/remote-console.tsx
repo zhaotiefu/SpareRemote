@@ -264,7 +264,7 @@ export function RemoteConsole() {
                   setHint(
                     status?.lockSecure
                       ? "已发送点亮。这台手机设了锁屏密码，需要先在手机上改成无密码或滑动解锁。"
-                      : "已发送点亮屏幕。若仍停在锁屏，请确认手机锁屏方式是滑动。",
+                      : "已发送点亮屏幕。",
                   );
                 }}
               >

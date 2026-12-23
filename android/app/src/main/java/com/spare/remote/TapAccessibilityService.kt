@@ -51,6 +51,12 @@ class TapAccessibilityService : AccessibilityService() {
         startActivity(intent)
     }
 
+    fun wakeScreen() {
+        val intent = Intent(this, WakeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        startActivity(intent)
+    }
+
     companion object {
         @Volatile var instance: TapAccessibilityService? = null
     }
