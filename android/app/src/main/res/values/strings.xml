@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">备用机协助</string>
+    <string name="accessibility_label">备用机远程点击</string>
+    <string name="accessibility_description">仅在你开始远程协助后，执行来自你自己控制页的点击、滑动和打开应用。</string>
+</resources>
