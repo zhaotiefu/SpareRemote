@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.net.Uri
 import android.provider.Settings
 import android.text.InputType
 import android.view.ViewGroup
@@ -59,6 +60,23 @@ class MainActivity : AppCompatActivity() {
             }
         }
         root.addView(accessButton)
+
+        val restrictedButton = Button(this).apply {
+            text = "打开应用信息，允许受限制的设置"
+            setOnClickListener {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(
+                        Uri.fromParts("package", packageName, null),
+                    ),
+                )
+            }
+        }
+        root.addView(restrictedButton)
+        root.addView(
+            body(
+                "侧载安装后，无障碍开关会显示关闭，并提示“出于安全考虑，此设置目前不可用”。先点一次这个开关，再打开应用信息：HyperOS 1 在“高级设置”里打开“允许受限制的设置”，然后回到无障碍，打开“备用机远程点击”。",
+            ),
+        )
 
         val startButton = Button(this).apply {
             text = "开始远程协助"
