@@ -6,7 +6,7 @@ export async function POST(request: Request) {
   if (blocked) return blocked;
 
   const token = readBearer(request);
-  const device = token ? getDeviceByToken(token) : null;
+  const device = token ? await getDeviceByToken(token) : null;
   if (!device) return Response.json({ error: "设备未登记" }, { status: 401 });
 
   const body = (await request.json()) as {
@@ -15,6 +15,6 @@ export async function POST(request: Request) {
     name?: string;
     apps?: InstalledApp[];
   };
-  touchDevice(device, body);
+  await touchDevice(device, body);
   return Response.json({ ok: true, code: device.code });
 }

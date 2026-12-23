@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   if (blocked) return blocked;
 
   const token = readBearer(request);
-  const device = token ? getDeviceByController(token) : null;
+  const device = token ? await getDeviceByController(token) : null;
   if (!device) return Response.json({ error: "尚未连接手机" }, { status: 401 });
 
   const body = (await request.json()) as Record<string, unknown>;
@@ -55,7 +55,7 @@ export async function POST(request: Request) {
   }
 
   if (!command) return Response.json({ error: "不支持的操作" }, { status: 400 });
-  if (!enqueueCommand(device, command)) {
+  if (!(await enqueueCommand(device, command))) {
     return Response.json({ error: "手机当前不在线" }, { status: 409 });
   }
   return Response.json({ ok: true, id: command.id });

@@ -13,10 +13,15 @@ export async function POST(request: Request) {
     // Phone may register with an empty body.
   }
 
-  const device = registerDevice(name);
-  return Response.json({
-    deviceId: device.deviceId,
-    deviceToken: device.deviceToken,
-    code: device.code,
-  });
+  try {
+    const device = await registerDevice(name);
+    return Response.json({
+      deviceId: device.deviceId,
+      deviceToken: device.deviceToken,
+      code: device.code,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "登记失败";
+    return Response.json({ error: message }, { status: 503 });
+  }
 }

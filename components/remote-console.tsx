@@ -52,17 +52,20 @@ export function RemoteConsole() {
     if (!token) return;
     let cancelled = false;
     let frameObjectUrl: string | null = null;
+    let statusMisses = 0;
 
     async function refreshStatus() {
       const response = await api("/api/control/status", token);
       if (!response.ok) {
-        if (!cancelled) {
+        statusMisses += 1;
+        if (!cancelled && statusMisses >= 4) {
           setError("连接已断开，请重新输入手机上的配对码。");
           setToken(null);
           setStatus(null);
         }
         return;
       }
+      statusMisses = 0;
       const next = (await response.json()) as DeviceStatus;
       if (!cancelled) {
         setStatus(next);

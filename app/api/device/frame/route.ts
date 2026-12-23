@@ -6,7 +6,7 @@ export async function POST(request: Request) {
   if (blocked) return blocked;
 
   const token = readBearer(request);
-  const device = token ? getDeviceByToken(token) : null;
+  const device = token ? await getDeviceByToken(token) : null;
   if (!device) return Response.json({ error: "设备未登记" }, { status: 401 });
 
   const frameType = request.headers.get("content-type") || "image/jpeg";
@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   }
 
   const buffer = Buffer.from(await request.arrayBuffer());
-  if (!saveFrame(device, buffer, frameType)) {
+  if (!(await saveFrame(device, buffer, frameType))) {
     return Response.json({ error: "画面过大或为空" }, { status: 413 });
   }
   return Response.json({ ok: true });

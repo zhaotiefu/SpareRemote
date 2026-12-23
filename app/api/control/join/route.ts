@@ -11,7 +11,7 @@ export async function POST(request: Request) {
   }
 
   const clientKey = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  const result = joinWithCode(body.code, clientKey);
+  const result = await joinWithCode(body.code, clientKey);
   if ("error" in result) {
     return Response.json({ error: result.error }, { status: result.status });
   }

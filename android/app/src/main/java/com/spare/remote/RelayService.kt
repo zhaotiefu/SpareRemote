@@ -160,6 +160,7 @@ class RelayService : Service() {
             var token = ""
             var lastHeartbeat = 0L
             var lastFrame = 0L
+            var failures = 0
             while (looping) {
                 try {
                     if (token.isBlank()) {
@@ -187,9 +188,14 @@ class RelayService : Service() {
                     for (index in 0 until commands.length()) {
                         dispatch(commands.getJSONObject(index))
                     }
+                    failures = 0
                     Thread.sleep(180)
                 } catch (error: Exception) {
-                    token = ""
+                    failures += 1
+                    if (failures >= 5) {
+                        token = ""
+                        failures = 0
+                    }
                     SessionState.statusText = "连接中断，正在重试：${error.message ?: "网络错误"}"
                     try {
                         Thread.sleep(1500)

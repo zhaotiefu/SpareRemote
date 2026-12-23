@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { sql } from "@/lib/db";
 
 export type InstalledApp = {
   name: string;
@@ -11,7 +12,7 @@ export type RemoteCommand =
   | { id: string; type: "key"; key: "back" | "home" | "recents" }
   | { id: string; type: "launch"; packageName: string };
 
-type DeviceSession = {
+export type DeviceSession = {
   deviceId: string;
   deviceToken: string;
   code: string;
@@ -28,14 +29,27 @@ type DeviceSession = {
   controllerSeen: number;
 };
 
+type DeviceRow = {
+  device_id: string;
+  device_token: string;
+  code: string;
+  name: string;
+  width: number;
+  height: number;
+  apps: InstalledApp[] | string;
+  last_seen: string | number;
+  frame: Buffer | Uint8Array | null;
+  frame_type: string;
+  frame_at: string | number;
+  commands: RemoteCommand[] | string;
+  controller_token: string | null;
+  controller_seen: string | number;
+};
+
 const ONLINE_MS = 20_000;
 const MAX_COMMANDS = 12;
 const MAX_FRAME_BYTES = 450_000;
-
-const devicesByToken = new Map<string, DeviceSession>();
-const devicesByCode = new Map<string, DeviceSession>();
-const devicesByController = new Map<string, DeviceSession>();
-const joinAttempts = new Map<string, { count: number; resetAt: number }>();
+const MAX_ACTIVE_DEVICES = 8;
 
 function now() {
   return Date.now();
@@ -51,23 +65,58 @@ function randomCode() {
   return Array.from(bytes, (value) => alphabet[value % alphabet.length]).join("");
 }
 
-function prune() {
+function asNumber(value: string | number) {
+  return typeof value === "number" ? value : Number(value);
+}
+
+function asJson<T>(value: T | string): T {
+  return typeof value === "string" ? (JSON.parse(value) as T) : value;
+}
+
+function asFrame(value: Buffer | Uint8Array | null) {
+  if (!value) return null;
+  return Buffer.isBuffer(value) ? value : Buffer.from(value);
+}
+
+function mapDevice(row: DeviceRow): DeviceSession {
+  return {
+    deviceId: row.device_id,
+    deviceToken: row.device_token,
+    code: row.code,
+    name: row.name,
+    width: row.width,
+    height: row.height,
+    apps: asJson<InstalledApp[]>(row.apps) ?? [],
+    lastSeen: asNumber(row.last_seen),
+    frame: asFrame(row.frame),
+    frameType: row.frame_type,
+    frameAt: asNumber(row.frame_at),
+    commands: asJson<RemoteCommand[]>(row.commands) ?? [],
+    controllerToken: row.controller_token,
+    controllerSeen: asNumber(row.controller_seen),
+  };
+}
+
+async function prune() {
   const cutoff = now() - 10 * 60_000;
-  for (const device of devicesByToken.values()) {
-    if (device.lastSeen < cutoff) {
-      devicesByToken.delete(device.deviceToken);
-      devicesByCode.delete(device.code);
-      if (device.controllerToken) devicesByController.delete(device.controllerToken);
-    }
-  }
+  await sql("delete from devices where last_seen < $1", [cutoff]);
+  await sql("delete from join_attempts where reset_at < $1", [now()]);
 }
 
 export function isOnline(device: DeviceSession) {
   return now() - device.lastSeen < ONLINE_MS;
 }
 
-export function registerDevice(name: string) {
-  prune();
+export async function registerDevice(name: string) {
+  await prune();
+  const active = await sql<{ count: string }>(
+    "select count(*)::text as count from devices where last_seen > $1",
+    [now() - ONLINE_MS],
+  );
+  if (Number(active[0]?.count ?? 0) >= MAX_ACTIVE_DEVICES) {
+    throw new Error("当前连接的手机过多，请稍后再试");
+  }
+
   const device: DeviceSession = {
     deviceId: randomToken(12),
     deviceToken: randomToken(),
@@ -84,92 +133,144 @@ export function registerDevice(name: string) {
     controllerToken: null,
     controllerSeen: 0,
   };
-  devicesByToken.set(device.deviceToken, device);
-  devicesByCode.set(device.code, device);
+
+  await sql(
+    `insert into devices (
+      device_id, device_token, code, name, width, height, apps, last_seen, frame_type, frame_at, commands, controller_seen
+    ) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11::jsonb, $12)`,
+    [
+      device.deviceId,
+      device.deviceToken,
+      device.code,
+      device.name,
+      device.width,
+      device.height,
+      JSON.stringify(device.apps),
+      device.lastSeen,
+      device.frameType,
+      device.frameAt,
+      JSON.stringify(device.commands),
+      device.controllerSeen,
+    ],
+  );
   return device;
 }
 
-export function getDeviceByToken(token: string) {
-  return devicesByToken.get(token) ?? null;
+export async function getDeviceByToken(token: string) {
+  const rows = await sql<DeviceRow>("select * from devices where device_token = $1", [token]);
+  return rows[0] ? mapDevice(rows[0]) : null;
 }
 
-export function getDeviceByController(token: string) {
-  const device = devicesByController.get(token) ?? null;
-  if (!device || device.controllerToken !== token) return null;
-  return device;
+export async function getDeviceByController(token: string) {
+  const rows = await sql<DeviceRow>("select * from devices where controller_token = $1", [token]);
+  return rows[0] ? mapDevice(rows[0]) : null;
 }
 
-export function touchDevice(
+export async function touchDevice(
   device: DeviceSession,
   update: { width?: number; height?: number; apps?: InstalledApp[]; name?: string },
 ) {
-  device.lastSeen = now();
-  if (update.width && update.width > 0) device.width = Math.round(update.width);
-  if (update.height && update.height > 0) device.height = Math.round(update.height);
-  if (update.name) device.name = update.name.slice(0, 40);
-  if (update.apps) {
-    device.apps = update.apps
-      .filter((app) => app.packageName && app.name)
-      .slice(0, 300)
-      .map((app) => ({
-        name: app.name.slice(0, 40),
-        packageName: app.packageName.slice(0, 120),
-      }));
-  }
+  const width = update.width && update.width > 0 ? Math.round(update.width) : device.width;
+  const height = update.height && update.height > 0 ? Math.round(update.height) : device.height;
+  const name = update.name ? update.name.slice(0, 40) : device.name;
+  const apps = update.apps
+    ? update.apps
+        .filter((app) => app.packageName && app.name)
+        .slice(0, 300)
+        .map((app) => ({
+          name: app.name.slice(0, 40),
+          packageName: app.packageName.slice(0, 120),
+        }))
+    : device.apps;
+
+  await sql(
+    `update devices
+     set last_seen = $2, width = $3, height = $4, name = $5, apps = $6::jsonb
+     where device_token = $1`,
+    [device.deviceToken, now(), width, height, name, JSON.stringify(apps)],
+  );
 }
 
-export function saveFrame(device: DeviceSession, frame: Buffer, frameType: string) {
+export async function saveFrame(device: DeviceSession, frame: Buffer, frameType: string) {
   if (frame.byteLength === 0 || frame.byteLength > MAX_FRAME_BYTES) {
     return false;
   }
-  device.frame = frame;
-  device.frameType = frameType;
-  device.frameAt = now();
-  device.lastSeen = now();
+  await sql(
+    `update devices
+     set frame = $2, frame_type = $3, frame_at = $4, last_seen = $4
+     where device_token = $1`,
+    [device.deviceToken, frame, frameType, now()],
+  );
   return true;
 }
 
-export function takeCommands(device: DeviceSession) {
-  device.lastSeen = now();
-  const commands = device.commands;
-  device.commands = [];
+export async function takeCommands(device: DeviceSession) {
+  const rows = await sql<{ commands: RemoteCommand[] | string }>(
+    "select commands from devices where device_token = $1",
+    [device.deviceToken],
+  );
+  const commands = asJson<RemoteCommand[]>(rows[0]?.commands ?? []) ?? [];
+  await sql(
+    "update devices set commands = '[]'::jsonb, last_seen = $2 where device_token = $1",
+    [device.deviceToken, now()],
+  );
   return commands;
 }
 
-export function joinWithCode(code: string, clientKey: string) {
-  prune();
-  const attempt = joinAttempts.get(clientKey);
+export async function joinWithCode(code: string, clientKey: string) {
+  await prune();
   const ts = now();
-  if (attempt && attempt.resetAt > ts && attempt.count >= 12) {
+  const attempts = await sql<{ count: number; reset_at: string | number }>(
+    "select count, reset_at from join_attempts where client_key = $1",
+    [clientKey],
+  );
+  const attempt = attempts[0];
+  if (attempt && asNumber(attempt.reset_at) > ts && attempt.count >= 12) {
     return { error: "尝试次数过多，请稍后再试", status: 429 as const };
   }
+
   const normalized = code.trim().toUpperCase();
-  const device = devicesByCode.get(normalized);
+  const rows = await sql<DeviceRow>("select * from devices where code = $1", [normalized]);
+  const device = rows[0] ? mapDevice(rows[0]) : null;
   if (!device || !isOnline(device)) {
-    const next = attempt && attempt.resetAt > ts ? attempt : { count: 0, resetAt: ts + 10 * 60_000 };
-    next.count += 1;
-    joinAttempts.set(clientKey, next);
+    const resetAt = attempt && asNumber(attempt.reset_at) > ts ? asNumber(attempt.reset_at) : ts + 10 * 60_000;
+    const count = attempt && asNumber(attempt.reset_at) > ts ? attempt.count + 1 : 1;
+    await sql(
+      `insert into join_attempts (client_key, count, reset_at)
+       values ($1, $2, $3)
+       on conflict (client_key) do update set count = excluded.count, reset_at = excluded.reset_at`,
+      [clientKey, count, resetAt],
+    );
     return { error: "配对码无效或手机当前不在线", status: 404 as const };
   }
-  if (device.controllerToken) {
-    devicesByController.delete(device.controllerToken);
-  }
+
   const controllerToken = randomToken();
+  await sql(
+    "update devices set controller_token = $2, controller_seen = $3 where device_id = $1",
+    [device.deviceId, controllerToken, ts],
+  );
+  await sql("delete from join_attempts where client_key = $1", [clientKey]);
   device.controllerToken = controllerToken;
   device.controllerSeen = ts;
-  devicesByController.set(controllerToken, device);
-  joinAttempts.delete(clientKey);
   return { device, controllerToken };
 }
 
-export function enqueueCommand(device: DeviceSession, command: RemoteCommand) {
-  if (!isOnline(device)) return false;
-  if (device.commands.length >= MAX_COMMANDS) {
-    device.commands.shift();
-  }
-  device.commands.push(command);
-  device.controllerSeen = now();
-  return true;
+export async function enqueueCommand(device: DeviceSession, command: RemoteCommand) {
+  if (!isOnline(device) || !device.controllerToken) return false;
+  const rows = await sql<{ commands: RemoteCommand[] | string }>(
+    "select commands from devices where controller_token = $1",
+    [device.controllerToken],
+  );
+  if (!rows[0]) return false;
+  const commands = [...(asJson<RemoteCommand[]>(rows[0].commands) ?? []), command].slice(-MAX_COMMANDS);
+  const updated = await sql(
+    `update devices
+     set commands = $2::jsonb, controller_seen = $3
+     where controller_token = $1 and last_seen > $4
+     returning device_id`,
+    [device.controllerToken, JSON.stringify(commands), now(), now() - ONLINE_MS],
+  );
+  return updated.length > 0;
 }
 
 export function publicStatus(device: DeviceSession) {
