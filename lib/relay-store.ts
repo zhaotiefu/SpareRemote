@@ -60,7 +60,8 @@ const DEVICE_META = `device_id, device_token, code, name, width, height, apps, l
   frame_type, frame_at, commands, controller_token, controller_seen, (frame is not null) as has_frame,
   screen_on, locked, lock_secure`;
 
-const ONLINE_MS = 20_000;
+const ONLINE_MS = 90_000;
+const JOIN_MS = 10 * 60_000;
 const CONTROLLER_IDLE_MS = 30 * 60_000;
 const MAX_COMMANDS = 12;
 const MAX_FRAME_BYTES = 450_000;
@@ -126,6 +127,10 @@ async function prune() {
 
 export function isOnline(device: DeviceSession) {
   return now() - device.lastSeen < ONLINE_MS;
+}
+
+function canJoin(device: DeviceSession) {
+  return now() - device.lastSeen < JOIN_MS;
 }
 
 function normalizeCode(code: string | undefined) {
@@ -405,6 +410,23 @@ export async function joinWithCode(code: string, clientKey: string) {
   const normalized = code.trim().toUpperCase();
   const clientBucket = `join:${clientKey}`;
   const codeBucket = `code:${normalized || "invalid"}`;
+  const rows = await sql<DeviceRow>(`select ${DEVICE_META} from devices where code = $1`, [normalized]);
+  const device = rows[0] ? mapDevice(rows[0]) : null;
+  if (device && canJoin(device)) {
+    const controllerToken = randomToken();
+    await sql(
+      "update devices set controller_token = $2, controller_seen = $3 where device_id = $1",
+      [device.deviceId, controllerToken, ts],
+    );
+    await sql("delete from join_attempts where client_key = $1 or client_key = $2", [
+      clientBucket,
+      codeBucket,
+    ]);
+    device.controllerToken = controllerToken;
+    device.controllerSeen = ts;
+    return { device, controllerToken };
+  }
+
   if (
     attemptBlocked(await readAttempt(clientBucket), 12) ||
     attemptBlocked(await readAttempt(codeBucket), 8) ||
@@ -413,27 +435,13 @@ export async function joinWithCode(code: string, clientKey: string) {
     return { error: "尝试次数过多，请稍后再试", status: 429 as const };
   }
 
-  const rows = await sql<DeviceRow>("select * from devices where code = $1", [normalized]);
-  const device = rows[0] ? mapDevice(rows[0]) : null;
-  if (!device || !isOnline(device)) {
-    await bumpAttempt(clientBucket, 10 * 60_000);
-    await bumpAttempt(codeBucket, 10 * 60_000);
-    await bumpAttempt("join:failed", 10 * 60_000);
-    return { error: "配对码无效或手机当前不在线", status: 404 as const };
+  await bumpAttempt(clientBucket, 10 * 60_000);
+  await bumpAttempt(codeBucket, 10 * 60_000);
+  await bumpAttempt("join:failed", 10 * 60_000);
+  if (device) {
+    return { error: "手机暂时没有连上控制服务，请确认备用机上的远程协助仍在运行", status: 404 as const };
   }
-
-  const controllerToken = randomToken();
-  await sql(
-    "update devices set controller_token = $2, controller_seen = $3 where device_id = $1",
-    [device.deviceId, controllerToken, ts],
-  );
-  await sql("delete from join_attempts where client_key = $1 or client_key = $2", [
-    `join:${clientKey}`,
-    `code:${normalized}`,
-  ]);
-  device.controllerToken = controllerToken;
-  device.controllerSeen = ts;
-  return { device, controllerToken };
+  return { error: "配对码无效或手机当前不在线", status: 404 as const };
 }
 
 export async function enqueueCommand(device: DeviceSession, command: RemoteCommand) {

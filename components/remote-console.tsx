@@ -132,25 +132,37 @@ export function RemoteConsole() {
     setJoining(true);
     setError(null);
     try {
-      const response = await fetch("/api/control/join", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code }),
-      });
-      const body = (await response.json()) as {
-        error?: string;
-        controllerToken?: string;
-        status?: DeviceStatus;
-      };
-      if (!response.ok || !body.controllerToken || !body.status) {
-        setError(body.error || "连接失败");
-        return;
+      let lastError = "连接失败";
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const response = await fetch("/api/control/join", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code }),
+        });
+        const body = (await response.json()) as {
+          error?: string;
+          controllerToken?: string;
+          status?: DeviceStatus;
+        };
+        if (response.ok && body.controllerToken && body.status) {
+          window.localStorage.setItem("spare-remote-code", code.trim().toUpperCase());
+          setDraftCode(code.trim().toUpperCase());
+          setToken(body.controllerToken);
+          setStatus(body.status);
+          setHint(
+            body.status.online
+              ? "已连接。点击画面上的图标即可打开应用。"
+              : "已连上这台手机的记录，正在等它重新连上控制服务。",
+          );
+          return;
+        }
+        lastError = body.error || "连接失败";
+        const phoneMissing = response.status === 404 && lastError.includes("远程协助");
+        if (!phoneMissing || attempt === 7) break;
+        setError("手机正在重新连接，请稍候…");
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
       }
-      window.localStorage.setItem("spare-remote-code", code.trim().toUpperCase());
-      setDraftCode(code.trim().toUpperCase());
-      setToken(body.controllerToken);
-      setStatus(body.status);
-      setHint("已连接。点击画面上的图标即可打开应用。");
+      setError(lastError);
     } catch {
       setError("连不上控制服务，请确认页面仍在运行。");
     } finally {

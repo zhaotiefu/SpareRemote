@@ -34,7 +34,7 @@ class RelayClient(private val baseUrl: String) {
             .build()
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) error("登记失败 ${response.code}")
+            if (!response.isSuccessful) throw RelayHttpException(response.code, "登记失败 ${response.code}")
             val json = JSONObject(text)
             return json.getString("deviceToken") to json.getString("code")
         }
@@ -67,7 +67,7 @@ class RelayClient(private val baseUrl: String) {
             .post(payload.toString().toRequestBody(jsonType))
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("心跳失败 ${response.code}")
+            if (!response.isSuccessful) throw RelayHttpException(response.code, "心跳失败 ${response.code}")
         }
     }
 
@@ -78,7 +78,7 @@ class RelayClient(private val baseUrl: String) {
             .post(jpeg.toRequestBody(jpegType))
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("画面上传失败 ${response.code}")
+            if (!response.isSuccessful) throw RelayHttpException(response.code, "画面上传失败 ${response.code}")
         }
     }
 
@@ -90,7 +90,7 @@ class RelayClient(private val baseUrl: String) {
             .build()
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) error("取指令失败 ${response.code}")
+            if (!response.isSuccessful) throw RelayHttpException(response.code, "取指令失败 ${response.code}")
             return JSONObject(text).optJSONArray("commands") ?: JSONArray()
         }
     }
@@ -110,3 +110,5 @@ class RelayClient(private val baseUrl: String) {
         }
     }
 }
+
+class RelayHttpException(val status: Int, message: String) : Exception(message)

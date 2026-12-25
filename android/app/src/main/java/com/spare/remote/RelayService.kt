@@ -39,6 +39,7 @@ class RelayService : Service() {
     @Volatile private var looping = false
     @Volatile private var deviceToken = ""
     @Volatile private var frameDirty = true
+    private var wakeLockRenewedAt = 0L
     private var lastFrameHash = 0
     private var captureWidth = 480
     private var captureHeight = 1040
@@ -129,11 +130,24 @@ class RelayService : Service() {
 
     private fun acquireWakeLock() {
         val power = getSystemService(POWER_SERVICE) as PowerManager
+        if (wakeLock?.isHeld == true) wakeLock?.release()
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "spare:remote").apply {
             setReferenceCounted(false)
             acquire(6 * 60 * 60 * 1000L)
         }
+        wakeLockRenewedAt = System.currentTimeMillis()
         keepScreenOn()
+    }
+
+    private fun renewWakeLockIfNeeded() {
+        if (System.currentTimeMillis() - wakeLockRenewedAt < 30 * 60 * 1000L) return
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        if (wakeLock?.isHeld == true) wakeLock?.release()
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "spare:remote").apply {
+            setReferenceCounted(false)
+            acquire(6 * 60 * 60 * 1000L)
+        }
+        wakeLockRenewedAt = System.currentTimeMillis()
     }
 
     @Suppress("DEPRECATION")
@@ -307,7 +321,7 @@ class RelayService : Service() {
                 client.uploadFrame(token, jpeg)
                 failures = 0
             } catch (error: Exception) {
-                failures = noteFailure(failures, error)
+                failures = noteFailure(failures, error, dropToken = false)
             }
         }
     }
@@ -315,6 +329,7 @@ class RelayService : Service() {
     private fun runHeartbeatLoop(client: RelayClient) {
         while (looping) {
             try {
+                renewWakeLockIfNeeded()
                 val token = deviceToken
                 if (token.isNotBlank()) {
                     val now = System.currentTimeMillis()
@@ -338,7 +353,7 @@ class RelayService : Service() {
                 }
                 Thread.sleep(4000)
             } catch (error: Exception) {
-                noteFailure(1, error)
+                noteFailure(1, error, dropToken = false)
             }
         }
     }
@@ -355,16 +370,19 @@ class RelayService : Service() {
         return deviceToken
     }
 
-    private fun noteFailure(failures: Int, error: Exception): Int {
+    private fun noteFailure(failures: Int, error: Exception, dropToken: Boolean = true): Int {
+        val unauthorized = error is RelayHttpException && error.status == 401
         val next = failures + 1
-        if (next >= 5) deviceToken = ""
+        if (unauthorized || (dropToken && next >= 8)) deviceToken = ""
         SessionState.statusText = "连接中断，正在重试：${error.message ?: "网络错误"}"
+        val limited = error is RelayHttpException && (error.status == 429 || error.status == 409)
+        val pause = if (limited) 4000L else 800L
         try {
-            Thread.sleep(800)
+            Thread.sleep(pause)
         } catch (_: InterruptedException) {
             looping = false
         }
-        return if (next >= 5) 0 else next
+        return if (next >= 8) 0 else next
     }
 
     private fun dispatch(command: JSONObject) {
