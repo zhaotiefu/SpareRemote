@@ -2,6 +2,8 @@ package com.spare.remote
 
 import android.Manifest
 import android.app.Activity
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -67,8 +69,14 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { openPopupPermission() }
         }
         root.addView(popupButton)
+
+        val sleepAdminButton = Button(this).apply {
+            text = "允许熄灭屏幕"
+            setOnClickListener { requestSleepAdmin() }
+        }
+        root.addView(sleepAdminButton)
         root.addView(
-            body("屏幕熄灭后如果点亮无效，请在上面的权限页打开“后台弹出界面”和“锁屏显示”。"),
+            body("控制页点“熄灭屏幕”时，需要先允许这项设备管理。屏幕熄灭后如果点亮无效，请在上面的权限页打开“后台弹出界面”和“锁屏显示”。"),
         )
         root.addView(
             body(
@@ -107,6 +115,19 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         handler.removeCallbacks(refresh)
         super.onPause()
+    }
+
+    private fun requestSleepAdmin() {
+        val manager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        val admin = ComponentName(this, SleepAdminReceiver::class.java)
+        if (manager.isAdminActive(admin)) {
+            statusView.text = "已经允许熄灭屏幕"
+            return
+        }
+        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+            .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+            .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "允许后，控制页才能把这台备用机的屏幕关掉。")
+        startActivity(intent)
     }
 
     private fun openPopupPermission() {

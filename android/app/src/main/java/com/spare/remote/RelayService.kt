@@ -1,6 +1,8 @@
 package com.spare.remote
 
 import android.app.KeyguardManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -201,14 +203,59 @@ class RelayService : Service() {
     private fun sleepScreen() {
         screenLock?.let { if (it.isHeld) it.release() }
         screenLock = null
+        WakeActivity.close()
+        getSystemService(NotificationManager::class.java).cancel(8)
+
         val service = TapAccessibilityService.instance
-        if (service == null) {
-            SessionState.statusText = "请先打开本程序的无障碍服务"
+        if (service != null) {
+            service.sleepScreen()
+            if (waitUntilScreenOff()) {
+                SessionState.statusText = "已熄灭屏幕"
+                frameDirty = true
+                return
+            }
+        }
+
+        if (lockWithDeviceAdmin() && waitUntilScreenOff()) {
+            SessionState.statusText = "已熄灭屏幕"
+            frameDirty = true
             return
         }
-        val slept = service.sleepScreen()
-        SessionState.statusText = if (slept) "已熄灭屏幕" else "熄灭屏幕失败"
+
+        SessionState.statusText = if (deviceAdminActive()) {
+            "熄灭屏幕失败"
+        } else {
+            "请先在协助程序里允许熄灭屏幕"
+        }
         frameDirty = true
+    }
+
+    private fun waitUntilScreenOff(): Boolean {
+        repeat(8) {
+            if (!screenOn()) return true
+            try {
+                Thread.sleep(150)
+            } catch (_: InterruptedException) {
+                return !screenOn()
+            }
+        }
+        return !screenOn()
+    }
+
+    private fun deviceAdminActive(): Boolean {
+        val manager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        return manager.isAdminActive(ComponentName(this, SleepAdminReceiver::class.java))
+    }
+
+    private fun lockWithDeviceAdmin(): Boolean {
+        if (!deviceAdminActive()) return false
+        val manager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        return try {
+            manager.lockNow()
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun wakeAndUnlock() {

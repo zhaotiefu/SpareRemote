@@ -171,7 +171,7 @@ export function RemoteConsole() {
   }
 
   async function send(command: Record<string, unknown>) {
-    if (!token) return;
+    if (!token) return false;
     const response = await api("/api/control/command", token, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -180,7 +180,26 @@ export function RemoteConsole() {
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as { error?: string } | null;
       setError(body?.error || "操作没有送到手机");
+      return false;
     }
+    return true;
+  }
+
+  async function confirmSleep() {
+    if (!(await send({ type: "sleep" }))) return;
+    setHint("已发送熄灭屏幕，正在确认…");
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      const response = await api("/api/control/status", token);
+      if (!response.ok) continue;
+      const next = (await response.json()) as DeviceStatus;
+      setStatus(next);
+      if (next.screenOn === false) {
+        setHint("屏幕已熄灭。");
+        return;
+      }
+    }
+    setHint("手机屏幕还亮着。请在备用机打开协助程序，点“允许熄灭屏幕”，启用后再试一次。");
   }
 
   function pointFromEvent(event: React.PointerEvent<HTMLImageElement>) {
@@ -286,8 +305,7 @@ export function RemoteConsole() {
                 <Button
                   variant="outline"
                   onClick={() => {
-                    void send({ type: "sleep" });
-                    setHint("已发送熄灭屏幕。");
+                    void confirmSleep();
                   }}
                 >
                   熄灭屏幕

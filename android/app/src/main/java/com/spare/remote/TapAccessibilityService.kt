@@ -5,7 +5,11 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class TapAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
@@ -54,7 +58,16 @@ class TapAccessibilityService : AccessibilityService() {
 
     fun sleepScreen(): Boolean {
         if (Build.VERSION.SDK_INT < 28) return false
-        return performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+        }
+        val done = CountDownLatch(1)
+        var locked = false
+        Handler(Looper.getMainLooper()).post {
+            locked = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            done.countDown()
+        }
+        return done.await(2, TimeUnit.SECONDS) && locked
     }
 
     fun wakeScreen() {
